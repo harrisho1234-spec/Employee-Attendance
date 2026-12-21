@@ -3,7 +3,7 @@ const choices = ['Morning','Afternoon','Full Day'];
 function rowKey(key) {
  const m=/^([A-Z]{2,8}-[A-Z0-9]{1,14})_([A-Za-z]+)_(\d{1,2})_(20\d{2})$/.exec(key||'');
  if(!m)return null;
- const month='January February March April May June July August September October November December'.split(' ').indexOf(m[2])+1;
+ const month='January February March April May June July August September October November December'.split(' ').findIndex(x=>x.toLowerCase()===m[2].toLowerCase()||x.slice(0,3).toLowerCase()===m[2].toLowerCase())+1;
  if(!month)return null;
  const date=m[4]+'-'+String(month).padStart(2,'0')+'-'+m[3].padStart(2,'0');
  return {id:m[1],date};
@@ -23,37 +23,46 @@ function validate(entry) {
 const cache=new Map(), loading=new Set(), saving=new Set();
 const MAX=3,TTL=60000;
 const scan=document.getElementById('scanView'), tbody=document.getElementById('attendanceTable'), dateEl=document.getElementById('dateSelect');
+const daily=document.getElementById('dailyView');
+const keyOf=node=>node.dataset.dailyPeriod||node.dataset.hrScanPeriod;
+const identityKey=node=>{const x=rowKey(keyOf(node));return x?x.id+'|'+x.date:'';};
 function rows(){
- if(!scan||!tbody||scan.classList.contains('hidden'))return [];
- return Array.from(tbody.querySelectorAll('[data-hr-scan-period]')).filter(r=>rowKey(r.dataset.hrScanPeriod)?.date===dateEl?.value);
+ const targets=[];
+ if(scan&&tbody&&!scan.classList.contains('hidden')){
+  for(const r of tbody.querySelectorAll('[data-hr-scan-period]'))if(rowKey(keyOf(r))?.date===dateEl?.value)targets.push(r);
+ }
+ if(daily&&!daily.classList.contains('hidden')){
+  for(const r of daily.querySelectorAll('[data-daily-period]'))targets.push(r);
+ }
+ return targets;
 }
-function update(key) {for(const row of rows())if(row.dataset.hrScanPeriod===key)render(row);}
+function update(key){for(const r of rows())if(identityKey(r)===key)render(r);}
 function render(row){
- const key=row.dataset.hrScanPeriod, el=row.querySelector('.hr-scan-period');
+ const key=identityKey(row),entry=cache.get(key)?.entry, editable=!!row.dataset.dailyPeriod;
+ const el=editable?row:row.querySelector('.hr-scan-period');
  if(!el)return;
- const record=cache.get(key), entry=record?.entry;
  if(!entry){el.hidden=true;el.replaceChildren();return;}
  if(el.contains(document.activeElement)&&!saving.has(key))return;
  el.replaceChildren();
  const label=labelFor(entry,row.dataset.leaveType);
- const cue=document.createElement('span');
- cue.textContent=label?(label+(entry.manual?' (edited)':'')):'Period not confirmed';
- cue.title=entry.manual?'Edited label only. The leave code and balance are unchanged.':(label?'From the synced leave request':'The request does not confirm a matching period.');
- el.append(cue);
+ if(!editable){
+   el.textContent=label;
+   el.hidden=!label;
+   el.title=entry.manual?'Period edited in Daily Attendance':'Period shown in Daily Attendance';
+   return;
+ }
  const select=document.createElement('select');
- select.setAttribute('aria-label','Edit leave period label');
- select.title='Changes the label only';
- select.style.cssText='display:block;max-width:100%;margin-top:2px;padding:1px 2px;border:1px solid #cbd5e1;border-radius:3px;background:white;font-size:11px;';
- for(const [value,text] of [['','Use bot label'],...choices.map(x=>[x,x])]){
-  const option=document.createElement('option');option.value=value;option.textContent=text;select.append(option);
+ select.setAttribute('aria-label','Edit leave period');
+ select.title='Leave period only. Notes, codes and balances stay unchanged.';
+ select.style.cssText='max-width:140px;padding:1px 2px;border:1px solid #cbd5e1;border-radius:3px;background:white;font-size:11px;';
+ for(const [value,text] of [['',entry.manual?'Use bot label':(label?'Period: '+label:'Set leave period')],...choices.map(x=>[x,x])]){
+   const o=document.createElement('option');o.value=value;o.textContent=text;select.append(o);
  }
  select.value=entry.manual?entry.label:'';
  select.disabled=saving.has(key);
  select.addEventListener('change',e=>{e.stopPropagation();save(key,entry,select.value);});
  el.onclick=e=>e.stopPropagation();
- el.append(select);
- if(saving.has(key))cue.textContent='Saving…';
- el.hidden=false;
+ el.append(select);el.hidden=false;
 }
 async function request(query,body){
  const params=new URLSearchParams(query);
@@ -66,7 +75,7 @@ async function request(query,body){
 }
 async function load(key){
  if(loading.has(key)||saving.has(key))return;
- const ids=rowKey(key);if(!ids)return;
+ const [id,date]=key.split('|');if(!id||!date)return;const ids={id,date};
  loading.add(key);
  try{const entry=await request(ids);if(!saving.has(key))cache.set(key,{entry,at:Date.now()});}
  catch{if(!cache.has(key))cache.set(key,{entry:null,at:Date.now()});else cache.get(key).at=Date.now();}
@@ -74,17 +83,17 @@ async function load(key){
 }
 function pump(){
  const active=rows();
- if(cache.size>400){const visible=new Set(active.map(r=>r.dataset.hrScanPeriod));for(const k of cache.keys())if(!visible.has(k))cache.delete(k);}
+ if(cache.size>400){const visible=new Set(active.map(identityKey));for(const k of cache.keys())if(!visible.has(k))cache.delete(k);}
  for(const row of active){
   if(loading.size>=MAX)break;
-  const k=row.dataset.hrScanPeriod, old=cache.get(k);
+  const k=identityKey(row), old=cache.get(k); if(!k)continue;
   if(!loading.has(k)&&!saving.has(k)&&(!old||Date.now()-old.at>TTL))load(k);
  }
 }
 async function save(key,entry,label){
  if(saving.has(key)||loading.has(key)){update(key);return;}
  if(!['',...choices].includes(label))return;
- const ids=rowKey(key);if(!ids)return;
+ const [id,date]=key.split('|');if(!id||!date)return;const ids={id,date};
  saving.add(key);update(key);
  try{
    const value=await request({}, {...ids,label,revision:entry.revision});
@@ -100,14 +109,20 @@ function refresh(){
  for(const row of rows())render(row);
  pump();
 }
+function invalidate(){for(const r of rows()){const x=cache.get(identityKey(r));if(x)x.at=0;}refresh();}
 if(scan&&tbody&&dateEl){
  new MutationObserver(refresh).observe(tbody,{childList:true});
  new MutationObserver(refresh).observe(scan,{attributes:true,attributeFilter:['class']});
  dateEl.addEventListener('change',refresh);
- scan.querySelector('.header-controls button[onclick="refreshAllTabs(this)"]')?.addEventListener('click',()=>{
-  for(const r of rows()){const x=cache.get(r.dataset.hrScanPeriod);if(x)x.at=0;}
-  refresh();
- });
- setInterval(()=>{if(!document.hidden)pump();},15000);
- refresh();
+ scan.querySelector('.header-controls button[onclick="refreshAllTabs(this)"]')?.addEventListener('click',invalidate);
 }
+if(daily){
+ new MutationObserver(refresh).observe(daily,{attributes:true,attributeFilter:['class']});
+ for(const id of ['dailyTableBody','dailyMobileCards']){
+   const el=document.getElementById(id);
+   if(el)new MutationObserver(refresh).observe(el,{childList:true});
+ }
+ daily.querySelector('button[title="Refresh Daily Attendance"]')?.addEventListener('click',invalidate);
+}
+setInterval(()=>{if(!document.hidden)pump();},15000);
+refresh();

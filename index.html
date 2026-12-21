@@ -11932,7 +11932,10 @@
                     
                     let nStr = i.notes.map(n => {
                         let disp = n.text ? `${n.prefix}${n.text}` : `${n.prefix}Add Note`; let isPlaceholder = !n.text;
-                        return `<div class="flex items-center h-[34px] mb-1"><span class="bg-slate-50 px-2.5 py-1.5 rounded-md border inline-flex items-center gap-1.5 group text-[11px] shadow-sm hover:border-blue-300 hover:bg-blue-50 cursor-text transition-all w-max max-w-full" data-hr-note="${n.id}" onclick="openNoteEdit(event, '${n.id}', '${(n.text||'').replace(/'/g, "\\'")}')"><i class="fa-regular fa-clock text-slate-400 shrink-0"></i> <span class="truncate ${isPlaceholder?'text-slate-400 italic':'text-slate-800 font-semibold'}">${disp}</span> <i class="fa-solid fa-pencil text-slate-300 group-hover:text-blue-600 text-[10px] ml-1 shrink-0"></i></span></div>`;
+                        const codes = ['AL','SL','SP','UP'].flatMap(type => { const qty=Number(n.rawObj?.leaves?.[type]||0); return qty>0?[(qty<1?'H-':'')+type]:[]; }).join('/');
+                        const periodKey = /^[A-Za-z0-9_-]+_[A-Za-z]+_\d{1,2}_20\d{2}$/.test(n.id) && codes ? n.id : '';
+                        const period = periodKey ? `<span class="ml-2 text-[11px] font-semibold" data-daily-period="${periodKey}" data-leave-type="${codes}" hidden></span>` : '';
+                        return `<div class="flex items-center h-[34px] mb-1"><span class="bg-slate-50 px-2.5 py-1.5 rounded-md border inline-flex items-center gap-1.5 group text-[11px] shadow-sm hover:border-blue-300 hover:bg-blue-50 cursor-text transition-all w-max max-w-full" data-hr-note="${n.id}" onclick="openNoteEdit(event, '${n.id}', '${(n.text||'').replace(/'/g, "\\'")}')"><i class="fa-regular fa-clock text-slate-400 shrink-0"></i> <span class="truncate ${isPlaceholder?'text-slate-400 italic':'text-slate-800 font-semibold'}">${disp}</span> <i class="fa-solid fa-pencil text-slate-300 group-hover:text-blue-600 text-[10px] ml-1 shrink-0"></i></span>${period}</div>`;
                     }).join('');
 
                     let reasonInputs = i.dKeys.map(k => {
@@ -15022,6 +15025,6 @@ if ('serviceWorker' in navigator) {
 </script> 
 
 <script type="module" src="./hr-leave-inline.js?v=20261221-label-split"></script>
-<script type="module" src="./scan-leave-period.js?v=20261221-v2"></script>
+<script type="module" src="./scan-leave-period.js?v=20261221-mirror"></script>
 </body>
 </html>
