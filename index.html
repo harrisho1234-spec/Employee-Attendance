@@ -10333,6 +10333,7 @@
                         <div class="type-cell"><span class="cell-label">Used</span><span class="cell-value">${mobileDashboardFormatNumber(leaveTypeTotals.UP||0)}</span></div>
                     </div>
                     <div class="type-note">UP has no entitlement or remaining balance</div>
+                    ${leaveTypeTotals.UP>0?'<div class="px-2 pb-2"><button id="employeeUpOriginShow" type="button" class="text-xs font-semibold text-blue-700 underline">Original requests (HR)</button><div id="employeeUpOriginResult" role="status" class="mt-1 text-xs text-slate-700" hidden></div></div>':''}
                 </div>`;
                 typeStrip.innerHTML=paidCards+upCard;
             }
@@ -10439,6 +10440,24 @@
                 }
             }
             modal.classList.remove('hidden');
+            if(leaveTypeTotals.UP>0){
+                const eligible=new Map();
+                for(const row of dailyLeaveRecords){
+                    const l=row.leaves||{};
+                    if(row.staffId!==emp.id||![0.5,1].includes(l.UP))continue;
+                    if(['AL','SL','SP','A','OT','D','H'].some(type=>Number(l[type]||0)>0))continue;
+                    const d=reportRecordDate(row);
+                    if(!d||!data.period.testA(d)) continue;
+                    const key=[emp.id,monthNames[d.getMonth()],d.getDate(),d.getFullYear()].join('_');
+                    if(eligible.has(key))eligible.set(key,0);
+                    else eligible.set(key,l.UP);
+                }
+                window.dispatchEvent(new CustomEvent('employee-unpaid-request-panel',{
+                    detail:{total:Number(leaveTypeTotals.UP),days:[...eligible].filter(([,qty])=>qty>0)}
+                }));
+            } else {
+                window.dispatchEvent(new CustomEvent('employee-unpaid-request-panel'));
+            }
         };
 
         window.closeReportEmployeeDayDetail=function(){
@@ -15036,7 +15055,7 @@ if ('serviceWorker' in navigator) {
     });
 </script> 
 
-<script type="module" src="./hr-leave-inline.js?v=20261221-label-split"></script>
+<script type="module" src="./hr-leave-inline.js?v=20261221-individual-up"></script>
 <script type="module" src="./scan-leave-period.js?v=20261221-mirror"></script>
 <script type="module" src="./unpaid-origin-report.js?v=20261221"></script>
 </body>

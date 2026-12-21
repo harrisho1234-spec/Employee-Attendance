@@ -44,6 +44,7 @@ function restore(el,original){
 function clearPrivateDisplay(){
  for(const [el,original] of originals)restore(el,original);
  originals.clear();
+ clearUnpaidRequestPanel();
  document.querySelectorAll('.hr-reset-reason,.hr-leave-warning').forEach(el=>el.remove());
  const input=document.getElementById('editNoteText');if(input)input.value='';
  const dropdown=document.getElementById('editNoteDropdown');if(dropdown)dropdown.value='custom';
@@ -228,3 +229,73 @@ setInterval(()=>{
  const view=document.getElementById('dailyView');if(!view||view.classList.contains('hidden'))return;
  schedule();
 },10000);
+
+let unpaidPanelRun=0;
+function clearUnpaidRequestPanel(){
+ unpaidPanelRun++;
+ const out=document.getElementById('employeeUpOriginResult');
+ if(out){out.replaceChildren();out.hidden=true;}
+ const btn=document.getElementById('employeeUpOriginShow');
+ if(btn)btn.disabled=false;
+}
+function requestedType(entry,identity){
+ if(entry?.staffId?.toUpperCase()!==identity.staffId||entry.date!==identity.date)return '';
+ const code=String(entry.leaveType||'').trim().toUpperCase().replace(/^H-/,'');
+ return ['AL','SL','SP','UP'].includes(code)?code:'';
+}
+async function readUnpaidRequestPanel(panel,btn,out,context){
+ if(!authorized){
+   try{await signInWithPopup(auth,new GoogleAuthProvider());}
+   catch(e){out.hidden=false;out.textContent='HR sign-in was not completed.';return;}
+   // Permission is checked asynchronously by the existing HR login handler.
+   if(!authorized){out.hidden=false;out.textContent='If this is an approved HR account, open Original requests again to load the breakdown.';return;}
+ }
+ clearUnpaidRequestPanel();
+ const task=unpaidPanelRun, signed=generation;
+ const valid=()=>authorized&&task===unpaidPanelRun&&signed===generation&&btn.isConnected&&!panel.classList.contains('hidden');
+ if(!valid())return;
+ btn.disabled=true;out.hidden=false;out.textContent='Checking synced requests…';
+ const counts={AL:0,SL:0,SP:0,UP:0};
+ let missed=0,next=0;
+ const seen=new Set();
+ const days=(Array.isArray(context.days)?context.days:[]).slice(0,400).map(([key,qty])=>[parseKey(key),qty]).filter(([x,q])=>{
+   if(!x||![0.5,1].includes(q))return false;
+   const k=x.staffId+'|'+x.date;if(seen.has(k))return false;seen.add(k);return true;
+ });
+ async function worker(){
+  while(valid()&&next<days.length){
+   const [x,qty]=days[next++];
+   try{
+    const entry=(await api('/internal/hr/entry?'+new URLSearchParams(x))).entry;
+    if(!valid())return;
+    const type=requestedType(entry,x);if(type)counts[type]+=qty;
+   }catch(e){if(!valid())return;missed++;}
+  }
+ }
+ await Promise.all(Array.from({length:Math.min(3,days.length)},worker));
+ if(!valid())return;
+ const recognized=Object.values(counts).reduce((a,b)=>a+b,0), total=Number(context.total)||0;
+ if(recognized>total){out.textContent='The synced requests could not be reconciled with this report.';btn.disabled=false;return;}
+ const labels={AL:'Annual requested',SL:'Sick requested',SP:'Special requested',UP:'Unpaid requested'};
+ const list=document.createElement('ul');
+ for(const type of Object.keys(labels)){
+   if(!counts[type])continue;const li=document.createElement('li');li.textContent=labels[type]+': '+counts[type]+' '+(counts[type]===1?'day':'days');list.append(li);
+ }
+ if(total>recognized){const li=document.createElement('li');li.textContent='Not confirmed: '+(total-recognized)+' '+(total-recognized===1?'day':'days');list.append(li);}
+ out.replaceChildren(list);
+ if(total>recognized||missed){
+   const note=document.createElement('p');note.className='mt-1 text-slate-500';
+   note.textContent='Uses confirmed synced requests from Oct 25, 2026 onward. Mixed or unmatched days are not guessed.';out.append(note);
+ }
+ btn.disabled=false;
+}
+window.addEventListener('employee-unpaid-request-panel',event=>{
+ clearUnpaidRequestPanel();
+ const panel=document.getElementById('reportEmployeeMetricModal'),btn=document.getElementById('employeeUpOriginShow'),out=document.getElementById('employeeUpOriginResult');
+ if(!event.detail||!panel||!btn||!out)return;
+ btn.onclick=()=>readUnpaidRequestPanel(panel,btn,out,event.detail);
+});
+const upEmployeeModal=document.getElementById('reportEmployeeMetricModal');
+if(upEmployeeModal)new MutationObserver(()=>{
+ if(upEmployeeModal.classList.contains('hidden'))clearUnpaidRequestPanel();
+}).observe(upEmployeeModal,{attributes:true,attributeFilter:['class']});
