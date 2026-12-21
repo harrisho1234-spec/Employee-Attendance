@@ -1,19 +1,41 @@
 const test=require('node:test');
 const assert=require('node:assert/strict');
 const fs=require('node:fs');
-const vm=require('node:vm');
-const src=fs.readFileSync('hr-leave-inline.js','utf8');
-const context=vm.createContext({});
-vm.runInContext(src.slice(src.indexOf('function scanPeriod('),src.indexOf('function scanFields(')),context);
-const period=(value,code,origin='sheet')=>context.scanPeriod({noteTime:{value,origin}},code);
-test('only recognized periods are displayed when consistent with attendance duration',()=>{
- assert.equal(period('Morning','H-AL'),'Morning');
- assert.equal(period('Afternoon','L/H-SL'),'Afternoon');
- assert.equal(period('Full Day','SL/UP'),'Full Day');
- assert.equal(period('Morning','UP'),'');
- assert.equal(period('Full Day','H-UP'),'');
- assert.equal(period('Half Day','H-SL'),'');
- assert.equal(period('Morning','H-SL','unknown'),'');
- assert.equal(period('Afternoon','D'),'');
- assert.equal(context.scanPeriod(null,'H-AL'),'');
+const {JSDOM}=require('jsdom');
+const code=fs.readFileSync('scan-leave-period.js','utf8');
+const wait=()=>new Promise(resolve=>setImmediate(resolve));
+test('Scan Activity loads and edits a period without signing in or writing the leave code',async()=>{
+ const dom=new JSDOM('<div id="scanView"><input id="dateSelect" value="2026-12-21"><table><tbody id="attendanceTable"><tr data-hr-scan-period="TEST-01_December_21_2026" data-leave-type="H-AL"><td><div class="hr-scan-period" hidden></div></td></tr></tbody></table></div>',{runScripts:'outside-only'});
+ const w=dom.window;
+ try{
+  w.setInterval=()=>1;
+  const calls=[];
+  w.fetch=async(url,options)=>{
+   calls.push({url,options});
+   const entry=options.method==='POST'?{label:'Afternoon',manual:true,revision:'12345678-1234-1234-1234-123456789abc'}:{label:'Morning',manual:false,revision:''};
+   return {ok:true,json:async()=>({ok:true,entry})};
+  };
+  w.eval(code);
+  await wait();
+  const row=w.document.querySelector('tr'), select=row.querySelector('select');
+  assert.match(row.textContent,/Morning/);
+  assert.equal(new URL(calls[0].url).searchParams.get('id'),'TEST-01');
+  assert.equal(new URL(calls[0].url).searchParams.get('date'),'2026-12-21');
+  assert.equal(calls[0].options.credentials,'omit');
+  select.value='Afternoon';select.dispatchEvent(new w.Event('change',{bubbles:true}));
+  await wait();
+  assert.deepEqual(JSON.parse(calls[1].options.body),{id:'TEST-01',date:'2026-12-21',label:'Afternoon',revision:''});
+  assert.match(row.textContent,/Afternoon \(edited\)/);
+  assert.equal(row.dataset.leaveType,'H-AL');
+ }finally{dom.window.close();}
+});
+test('unknown or mismatched bot labels are not guessed',()=>{
+ const dom=new JSDOM('',{runScripts:'outside-only'});
+ try{
+  const w=dom.window;w.eval(code+'\nwindow.labelFor=labelFor;');
+  assert.equal(w.labelFor({label:'Morning',manual:false},'UP'),'');
+  assert.equal(w.labelFor({label:'Afternoon',manual:false},'L/H-SL'),'Afternoon');
+  assert.equal(w.labelFor({label:'Full Day',manual:false},'SL/UP'),'Full Day');
+  assert.equal(w.labelFor({label:'Full Day',manual:true},'H-SL'),'Full Day');
+ }finally{dom.window.close();}
 });
