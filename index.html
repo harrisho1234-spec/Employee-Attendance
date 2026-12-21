@@ -14362,6 +14362,13 @@
       // Store Scan Activity details on the row so the status popup can show
       // the relevant leave type, missed scheduled time, or actual scan time.
       tr.dataset.leaveType = dailyCode || '';
+      const leaveRequestId = normalizeId(getScanCanonicalEmployee(staff)?.id || staff.id);
+      if (/^[A-Z0-9-]{1,48}$/.test(leaveRequestId) &&
+          /^20\d{2}-\d{2}-\d{2}$/.test(scanSelectedDate) &&
+          String(dailyCode || '').split('/').some(code => /^(?:H-)?(?:AL|SL|SP|UP)$/.test(code.trim()))) {
+        const [year, month, day] = scanSelectedDate.split('-');
+        tr.dataset.hrScanPeriod = [leaveRequestId, monthNames[Number(month)-1], Number(day), year].join('_');
+      }
       tr.dataset.company = String(staff.company || '').trim();
       const h = Math.floor(startMins / 60);
       const m = startMins % 60;
@@ -14427,7 +14434,7 @@
             </div>
           </div>
         </td>
-        <td>${codeBadgeHtml}</td>
+        <td>${codeBadgeHtml}<div class="hr-scan-period" style="font-size:11px;font-weight:600;margin-top:3px" hidden></div></td>
         <td>${renderScanCell(morningIn, mStatus, getBranchForTime(morningIn))}</td>
         <td>${renderScanCell(lunchOut, lOutStatus, getBranchForTime(lunchOut))}</td>
         <td>${renderScanCell(lunchIn, lInStatus, getBranchForTime(lunchIn))}</td>
@@ -15014,6 +15021,6 @@ if ('serviceWorker' in navigator) {
     });
 </script> 
 
-<script type="module" src="./hr-leave-inline.js?v=20261024-connect-fix"></script>
+<script type="module" src="./hr-leave-inline.js?v=20261221-hr-period"></script>
 </body>
 </html>
