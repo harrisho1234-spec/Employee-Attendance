@@ -43,3 +43,27 @@ test('An old request cannot put data back after closing the panel',async()=>{
   assert.equal(x.out.textContent,'');assert.equal(x.out.hidden,true);
  }finally{x.dom.window.close();}
 });
+
+test('September day rows match by date and show classifications only while HR is authorized',async()=>{
+ const x=setup();
+ try{
+  const d=x.w.document;
+  d.body.insertAdjacentHTML('beforeend','<div id="reportEmployeeDayModal"><button id="employeeDayUpConnect"></button><div id="reportEmployeeDayBody"><span class="hidden" data-hr-day-up="TEST-031_September_7_2026" data-up-only="yes"></span><span class="hidden" data-hr-day-up="TEST-031_September_23_2026" data-up-only="no"></span></div></div>');
+  const els=d.querySelectorAll('[data-hr-day-up]');
+  const show=()=>x.w.dispatchEvent(new x.w.CustomEvent('employee-unpaid-day-panel'));
+  show();await tick();assert.equal(els[0].textContent,'');
+  x.w.fetch=async url=>{assert.equal(new URL(url).searchParams.get('date'),'2026-09-07');return {ok:true,status:200,json:async()=>({entry:{staffId:'TEST-031',date:'2026-09-07',leaveType:'SL'}})};};
+  x.w.test.activate();show();await tick();
+  assert.equal(els[0].textContent,'Originally requested: Sick leave');
+  assert.equal(els[1].textContent,'Original type not confirmed');
+  x.w.test.revoke();assert.equal(els[0].textContent,'');assert.ok(els[0].classList.contains('hidden'));
+ }finally{x.dom.window.close();}
+});
+test('Individual summary initialization belongs to the employee handler, not the day handler',()=>{
+ const h=fs.readFileSync('index.html','utf8');
+ const split=h.split('window.openReportEmployeeDayDetail=function');
+ assert.equal(split.length,2);
+ assert.match(split[0].slice(split[0].lastIndexOf('window.openReportEmployeeMetricDetail=function')),/new CustomEvent\('employee-unpaid-request-panel'/);
+ assert.doesNotMatch(split[1].split('window.closeReportEmployeeDayDetail=')[0],/leaveTypeTotals/);
+ assert.match(split[1].split('window.closeReportEmployeeDayDetail=')[0],/data-hr-day-up/);
+});

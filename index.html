@@ -5107,6 +5107,7 @@
                                         <i class="fa-solid fa-arrow-left mr-1"></i>Back to Employee
                                     </button>
                                 </div>
+                                <div class="px-4 pt-2"><button id="employeeDayUpConnect" type="button" class="text-xs font-semibold text-blue-700 underline hidden">Connect HR to see original leave types</button></div>
                                 <div id="reportEmployeeDayBody" class="day-report-body custom-scrollbar"></div>
                             </div>
                         </div>
@@ -10134,7 +10135,7 @@
                 const AL=Number(l.AL||0),SL=Number(l.SL||0),SP=Number(l.SP||0),UP=Number(l.UP||0);
                 const late5=Number(l.Late5m||0),late30=Number(l.Late3m||0);
                 if(!(AL||SL||SP||UP||late5||late30)) return;
-                rows.push({date:d,AL,SL,SP,UP,late5,late30});
+                rows.push({date:d,AL,SL,SP,UP,late5,late30,upOnly:!AL&&!SL&&!SP&&!['A','OT','D','H'].some(k=>Number(l[k]||0)>0)});
             });
             return rows.sort((a,b)=>a.date-b.date);
         }
@@ -10399,6 +10400,24 @@
             }
 
             modal.classList.remove('hidden');
+            if(leaveTypeTotals.UP>0){
+                const eligible=new Map();
+                for(const row of dailyLeaveRecords){
+                    const l=row.leaves||{};
+                    if(row.staffId!==emp.id||![0.5,1].includes(l.UP))continue;
+                    if(['AL','SL','SP','A','OT','D','H'].some(type=>Number(l[type]||0)>0))continue;
+                    const d=reportRecordDate(row);
+                    if(!d||!data.period.testA(d)) continue;
+                    const key=[emp.id,monthNames[d.getMonth()],d.getDate(),d.getFullYear()].join('_');
+                    if(eligible.has(key))eligible.set(key,0);
+                    else eligible.set(key,l.UP);
+                }
+                window.dispatchEvent(new CustomEvent('employee-unpaid-request-panel',{
+                    detail:{total:Number(leaveTypeTotals.UP),days:[...eligible].filter(([,qty])=>qty>0)}
+                }));
+            } else {
+                window.dispatchEvent(new CustomEvent('employee-unpaid-request-panel'));
+            }
         };
 
 
@@ -10429,6 +10448,9 @@
                         if(r.UP) badges.push(`<span class="day-badge up">UP ${mobileDashboardFormatNumber(r.UP)}</span>`);
                         if(r.late5) badges.push(`<span class="day-badge late">L &gt;5m ${mobileDashboardFormatNumber(r.late5)}</span>`);
                         if(r.late30) badges.push(`<span class="day-badge late30">L' &gt;30m ${mobileDashboardFormatNumber(r.late30)}</span>`);
+                        const validUpId=/^[A-Za-z0-9-]{1,48}$/.test(emp.id)&&r.UP>0;
+                        const upKey=validUpId?[emp.id,monthNames[r.date.getMonth()],r.date.getDate(),r.date.getFullYear()].join('_'):'';
+                        if(upKey)badges.push(`<span data-hr-day-up="${upKey}" data-up-only="${r.upOnly&&[0.5,1].includes(r.UP)?'yes':'no'}" class="day-badge hidden" style="color:#334155;background:#f1f5f9;border-color:#cbd5e1"></span>`);
                         const leaveTotal=r.AL+r.SL+r.SP+r.UP;
                         const lateTotal=r.late5+r.late30;
                         return `<div class="day-row">
@@ -10440,24 +10462,7 @@
                 }
             }
             modal.classList.remove('hidden');
-            if(leaveTypeTotals.UP>0){
-                const eligible=new Map();
-                for(const row of dailyLeaveRecords){
-                    const l=row.leaves||{};
-                    if(row.staffId!==emp.id||![0.5,1].includes(l.UP))continue;
-                    if(['AL','SL','SP','A','OT','D','H'].some(type=>Number(l[type]||0)>0))continue;
-                    const d=reportRecordDate(row);
-                    if(!d||!data.period.testA(d)) continue;
-                    const key=[emp.id,monthNames[d.getMonth()],d.getDate(),d.getFullYear()].join('_');
-                    if(eligible.has(key))eligible.set(key,0);
-                    else eligible.set(key,l.UP);
-                }
-                window.dispatchEvent(new CustomEvent('employee-unpaid-request-panel',{
-                    detail:{total:Number(leaveTypeTotals.UP),days:[...eligible].filter(([,qty])=>qty>0)}
-                }));
-            } else {
-                window.dispatchEvent(new CustomEvent('employee-unpaid-request-panel'));
-            }
+            window.dispatchEvent(new CustomEvent('employee-unpaid-day-panel'));
         };
 
         window.closeReportEmployeeDayDetail=function(){
@@ -15055,7 +15060,7 @@ if ('serviceWorker' in navigator) {
     });
 </script> 
 
-<script type="module" src="./hr-leave-inline.js?v=20261221-individual-up"></script>
+<script type="module" src="./hr-leave-inline.js?v=20261221-up-by-day"></script>
 <script type="module" src="./scan-leave-period.js?v=20261221-mirror"></script>
 <script type="module" src="./unpaid-origin-report.js?v=20261221"></script>
 </body>

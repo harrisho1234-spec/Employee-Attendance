@@ -10,16 +10,17 @@ const auth=getAuth(app), endpoint='https://leave-hr-browser-gateway-916969515475
 const entries=new Map(), TTL=120000;
 const originals=new Map(), privateKeys=new Set(), resetFields=new Set();
 const FIRST_AUTO_LEAVE_DATE='2026-10-25';
+const FIRST_REPORT_ORIGIN_DATE='2026-08-25';
 let authorized=false, loading=false, generation=0, queued=false, syncError='', rerun=false;
 let statusButton;
-function parseKey(key) {
+function parseKey(key,firstDate=FIRST_AUTO_LEAVE_DATE) {
  const m=/^([A-Za-z0-9_-]{1,48})_([A-Za-z]+)_(\d{1,2})_(20\d{2})$/.exec(key||'');
  if(!m)return null;
  const months=['january','february','march','april','may','june','july','august','september','october','november','december'];
  const mon=months.findIndex(x=>x===m[2].toLowerCase()||x.slice(0,3)===m[2].toLowerCase());
  const date=m[4]+'-'+String(mon+1).padStart(2,'0')+'-'+m[3].padStart(2,'0');
  const day=new Date(date+'T00:00:00Z');
- if(mon<0||date<FIRST_AUTO_LEAVE_DATE||Number.isNaN(day.getTime())||day.toISOString().slice(0,10)!==date)return null;
+ if(mon<0||date<firstDate||Number.isNaN(day.getTime())||day.toISOString().slice(0,10)!==date)return null;
  return {staffId:m[1].toUpperCase(),date};
 }
 function findFields() {
@@ -45,6 +46,7 @@ function clearPrivateDisplay(){
  for(const [el,original] of originals)restore(el,original);
  originals.clear();
  clearUnpaidRequestPanel();
+ clearUnpaidDayPanel();
  document.querySelectorAll('.hr-reset-reason,.hr-leave-warning').forEach(el=>el.remove());
  const input=document.getElementById('editNoteText');if(input)input.value='';
  const dropdown=document.getElementById('editNoteDropdown');if(dropdown)dropdown.value='custom';
@@ -213,7 +215,7 @@ onAuthStateChanged(auth,async user=>{
  revoke();const run=generation;installStatus();installNativeEditing();
  if(!user||user.isAnonymous){setStatus('Connect HR');return;}
  setStatus('Checking HR access…');
- try{await api('/internal/hr/entry?staffId=PERMISSIONCHECK&date=2026-01-01');if(run!==generation)return;authorized=true;setStatus('HR connected • checking records…');schedule();}
+ try{await api('/internal/hr/entry?staffId=PERMISSIONCHECK&date=2026-01-01');if(run!==generation)return;authorized=true;setStatus('HR connected • checking records…');schedule();readUnpaidDayPanel();}
  catch(e){if(run===generation)setStatus(e.message);}
 });
 const boot=setInterval(()=>{installStatus();if(installNativeEditing())clearInterval(boot);},500);
@@ -258,7 +260,7 @@ async function readUnpaidRequestPanel(panel,btn,out,context){
  const counts={AL:0,SL:0,SP:0,UP:0};
  let missed=0,next=0;
  const seen=new Set();
- const days=(Array.isArray(context.days)?context.days:[]).slice(0,400).map(([key,qty])=>[parseKey(key),qty]).filter(([x,q])=>{
+ const days=(Array.isArray(context.days)?context.days:[]).slice(0,400).map(([key,qty])=>[parseKey(key,FIRST_REPORT_ORIGIN_DATE),qty]).filter(([x,q])=>{
    if(!x||![0.5,1].includes(q))return false;
    const k=x.staffId+'|'+x.date;if(seen.has(k))return false;seen.add(k);return true;
  });
@@ -285,7 +287,7 @@ async function readUnpaidRequestPanel(panel,btn,out,context){
  out.replaceChildren(list);
  if(total>recognized||missed){
    const note=document.createElement('p');note.className='mt-1 text-slate-500';
-   note.textContent='Uses confirmed synced requests from Oct 25, 2026 onward. Mixed or unmatched days are not guessed.';out.append(note);
+   note.textContent='Uses confirmed synced requests from Aug 25, 2026 onward. Mixed or unmatched days are not guessed.';out.append(note);
  }
  btn.disabled=false;
 }
@@ -299,3 +301,53 @@ const upEmployeeModal=document.getElementById('reportEmployeeMetricModal');
 if(upEmployeeModal)new MutationObserver(()=>{
  if(upEmployeeModal.classList.contains('hidden'))clearUnpaidRequestPanel();
 }).observe(upEmployeeModal,{attributes:true,attributeFilter:['class']});
+
+let unpaidDayRun=0;
+function clearUnpaidDayPanel(){
+ unpaidDayRun++;
+ for(const el of document.querySelectorAll('#reportEmployeeDayBody [data-hr-day-up]')){
+  el.textContent='';el.classList.add('hidden');
+ }
+ const signIn=document.getElementById('employeeDayUpConnect');
+ if(signIn)signIn.classList.add('hidden');
+}
+function readUnpaidDayPanel(){
+ clearUnpaidDayPanel();
+ const modal=document.getElementById('reportEmployeeDayModal');
+ if(!modal||modal.classList.contains('hidden'))return;
+ const labels=[...modal.querySelectorAll('[data-hr-day-up]')];
+ const signIn=document.getElementById('employeeDayUpConnect');
+ if(!labels.length)return;
+ if(!authorized){
+  if(signIn){signIn.classList.remove('hidden');signIn.onclick=async()=>{
+    try{await signInWithPopup(auth,new GoogleAuthProvider());}
+    catch(e){if(signIn.isConnected)signIn.textContent='HR sign-in was not completed. Try again.';}
+  };}
+  return;
+ }
+ const run=unpaidDayRun, signed=generation;
+ const valid=()=>authorized&&run===unpaidDayRun&&signed===generation&&!modal.classList.contains('hidden');
+ const words={AL:'Originally requested: Annual leave',SL:'Originally requested: Sick leave',SP:'Originally requested: Special leave',UP:'Originally requested: Unpaid leave'};
+ const duplicates=new Set(), found=new Set();
+ for(const el of labels){const key=el.dataset.hrDayUp;if(found.has(key))duplicates.add(key);found.add(key);}
+ let next=0;
+ async function worker(){
+   while(valid()&&next<labels.length){
+    const el=labels[next++],key=el.dataset.hrDayUp,id=parseKey(key,FIRST_REPORT_ORIGIN_DATE);
+    let result='Original type not confirmed';
+    if(id&&el.dataset.upOnly==='yes'&&!duplicates.has(key)){
+     try{
+      const entry=(await api('/internal/hr/entry?'+new URLSearchParams(id))).entry;
+      result=words[requestedType(entry,id)]||result;
+     }catch(e){if(!valid())return;result='Could not verify original type';}
+    }
+    if(valid()&&el.isConnected){el.textContent=result;el.classList.remove('hidden');}
+   }
+ }
+ for(let i=0;i<Math.min(3,labels.length);i++)worker();
+}
+window.addEventListener('employee-unpaid-day-panel',readUnpaidDayPanel);
+const individualDayModal=document.getElementById('reportEmployeeDayModal');
+if(individualDayModal)new MutationObserver(()=>{
+ if(individualDayModal.classList.contains('hidden'))clearUnpaidDayPanel();
+}).observe(individualDayModal,{attributes:true,attributeFilter:['class']});
