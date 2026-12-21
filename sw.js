@@ -1,4 +1,4 @@
-const CACHE_NAME = 'attendance-app-v75';
+const CACHE_NAME = 'attendance-app-v76';
 
 const APP_FILES = [
   './',

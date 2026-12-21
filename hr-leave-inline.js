@@ -44,6 +44,7 @@ function restore(el,original){
 function clearPrivateDisplay(){
  for(const [el,original] of originals)restore(el,original);
  originals.clear();
+ for(const label of document.querySelectorAll('.hr-scan-period')){label.textContent='';label.hidden=true;}
  document.querySelectorAll('.hr-reset-reason,.hr-leave-warning').forEach(el=>el.remove());
  const input=document.getElementById('editNoteText');if(input)input.value='';
  const dropdown=document.getElementById('editNoteDropdown');if(dropdown)dropdown.value='custom';
@@ -87,8 +88,29 @@ function leaveWarning(entry,types){
  if(!source||!attendance.length||attendance.some(x=>x.replace(/^H-/,'')===source))return '';
  return 'Leave type mismatch: HR '+raw+' / attendance '+attendance.join(', ')+' — review; attendance unchanged.';
 }
+function scanPeriod(entry,codes) {
+ const note=entry?.noteTime;
+ if(note?.origin!=='sheet' && note?.origin!=='manual')return '';
+ const text=String(note.value||'').trim();
+ const parts=String(codes||'').split('/').map(x=>x.trim());
+ const half=parts.some(x=>/^H-(?:AL|SL|SP|UP)$/.test(x));
+ const full=parts.some(x=>/^(?:AL|SL|SP|UP)$/.test(x));
+ if(text==='Full Day')return full&&!half?text:'';
+ return (text==='Morning'||text==='Afternoon')&&half&&!full?text:'';
+}
+function scanFields(){
+ const v=document.getElementById('scanView');
+ return !v||v.classList.contains('hidden')?[]:[...v.querySelectorAll('[data-hr-scan-period]')];
+}
+function updateScanLabels(){
+ for(const row of scanFields()){
+  const label=row.querySelector('.hr-scan-period');
+  if(label){label.textContent=scanPeriod(getEntry(row.dataset.hrScanPeriod),row.dataset.leaveType);label.hidden=!label.textContent;}
+ }
+}
 function renderCells(){
  if(!authorized)return;
+ updateScanLabels();
  // Drop detached DOM references, retaining no obsolete private controls in memory.
  for(const el of originals.keys())if(!el.isConnected)originals.delete(el);
  let checked=0,matched=0,reasons=0,warnings=0;
@@ -144,7 +166,9 @@ async function synchronize(){
  if(loading){rerun=true;return;}
  loading=true;rerun=false;const run=generation;syncError='';
  try{
-  const keys=[...findFields().keys()].filter(k=>!entries.has(k)||Date.now()-entries.get(k).loaded>TTL);
+  const rows=scanFields();
+  const active=rows.length?rows.map(x=>x.dataset.hrScanPeriod):[...findFields().keys()];
+  const keys=[...new Set(active)].filter(k=>parseKey(k)&&(!entries.has(k)||Date.now()-entries.get(k).loaded>TTL));
   let next=0;
   async function worker(){while(next<keys.length&&authorized&&generation===run){
    try{await fetchEntry(keys[next++],run);if(run===generation)renderCells();}
@@ -170,6 +194,14 @@ function installStatus(){
  refresh.insertAdjacentElement('afterend',statusButton);
  refresh.addEventListener('click',refreshFromSheet, {passive:true});
  statusButton.addEventListener('click',async()=>{if(authorized){revoke();setStatus('Connect HR');await signOut(auth);return;}try{await signInWithPopup(auth,new GoogleAuthProvider());}catch(e){setStatus('HR sign-in unavailable');}});
+ const scanRefresh=document.querySelector('#scanView .header-controls button[onclick="refreshAllTabs(this)"]');
+ if(scanRefresh){
+  const signIn=document.createElement('button');signIn.type='button';signIn.className=scanRefresh.className;
+  const status=()=>{signIn.textContent=authorized?'HR connected':'Connect HR';signIn.title=statusButton.textContent;};
+  signIn.addEventListener('click',()=>statusButton.click());scanRefresh.addEventListener('click',refreshFromSheet,{passive:true});
+  scanRefresh.insertAdjacentElement('afterend',signIn);
+  new MutationObserver(status).observe(statusButton,{childList:true});status();
+ }
  setStatus('Connect HR');
 }
 function installResetNote(){
@@ -220,11 +252,14 @@ const boot=setInterval(()=>{installStatus();if(installNativeEditing())clearInter
 // change. Ignore our own text/badge edits to avoid an observer feedback loop.
 const rowObserver=new MutationObserver(mutations=>{
  const isFieldTree=node=>node.nodeType===1&&(node.matches('[data-hr-note],[data-hr-reason]')||node.querySelector('[data-hr-note],[data-hr-reason]'));
- if(mutations.some(m=>m.target.closest?.('#dailyView')&&[...m.addedNodes,...m.removedNodes].some(isFieldTree)))schedule();
+ const isScanTree=n=>n.nodeType===1&&(n.matches('[data-hr-scan-period]')||n.querySelector('[data-hr-scan-period]'));
+ if(mutations.some(m=>(m.target.id==='scanView'&&m.type==='attributes')||
+  (m.target.closest?.('#scanView')&&[...m.addedNodes,...m.removedNodes].some(isScanTree))||
+  (m.target.closest?.('#dailyView')&&[...m.addedNodes,...m.removedNodes].some(isFieldTree))))schedule();
 });
-rowObserver.observe(document.body,{subtree:true,childList:true});
+rowObserver.observe(document.body,{subtree:true,childList:true,attributes:true,attributeFilter:['class']});
 setInterval(()=>{
  if(!authorized||document.hidden)return;
- const view=document.getElementById('dailyView');if(!view||view.classList.contains('hidden'))return;
+ if(!['dailyView','scanView'].some(id=>{const v=document.getElementById(id);return v&&!v.classList.contains('hidden');}))return;
  schedule();
 },10000);
