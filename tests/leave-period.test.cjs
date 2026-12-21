@@ -4,8 +4,8 @@ const fs=require('node:fs');
 const {JSDOM}=require('jsdom');
 const code=fs.readFileSync('scan-leave-period.js','utf8');
 const wait=()=>new Promise(resolve=>setImmediate(resolve));
-test('Scan Activity loads and edits a period without signing in or writing the leave code',async()=>{
- const dom=new JSDOM('<div id="scanView"><input id="dateSelect" value="2026-12-21"><table><tbody id="attendanceTable"><tr data-hr-scan-period="TEST-01_December_21_2026" data-leave-type="H-AL"><td><div class="hr-scan-period" hidden></div></td></tr></tbody></table></div>',{runScripts:'outside-only'});
+test('Daily Attendance edits a period and Scan Activity mirrors it without an editor',async()=>{
+ const dom=new JSDOM('<div id="dailyView"><div id="dailyTableBody"><span data-daily-period="TEST-01_Dec_21_2026" data-leave-type="H-AL" hidden></span></div></div><div id="scanView"><input id="dateSelect" value="2026-12-21"><table><tbody id="attendanceTable"><tr data-hr-scan-period="TEST-01_December_21_2026" data-leave-type="H-AL"><td><div class="hr-scan-period" hidden></div></td></tr></tbody></table></div>',{runScripts:'outside-only'});
  const w=dom.window;
  try{
   w.setInterval=()=>1;
@@ -17,7 +17,8 @@ test('Scan Activity loads and edits a period without signing in or writing the l
   };
   w.eval(code);
   await wait();
-  const row=w.document.querySelector('tr'), select=row.querySelector('select');
+  const row=w.document.querySelector('tr'), select=w.document.querySelector('#dailyView select');
+  assert.equal(row.querySelector('select'),null);
   assert.match(row.textContent,/Morning/);
   assert.equal(new URL(calls[0].url).searchParams.get('id'),'TEST-01');
   assert.equal(new URL(calls[0].url).searchParams.get('date'),'2026-12-21');
@@ -25,7 +26,8 @@ test('Scan Activity loads and edits a period without signing in or writing the l
   select.value='Afternoon';select.dispatchEvent(new w.Event('change',{bubbles:true}));
   await wait();
   assert.deepEqual(JSON.parse(calls[1].options.body),{id:'TEST-01',date:'2026-12-21',label:'Afternoon',revision:''});
-  assert.match(row.textContent,/Afternoon \(edited\)/);
+  assert.equal(row.querySelector('.hr-scan-period').textContent,'Afternoon');
+  assert.equal(row.querySelector('select'),null);
   assert.equal(row.dataset.leaveType,'H-AL');
  }finally{dom.window.close();}
 });
